@@ -1,6 +1,6 @@
 # Changelog / Änderungsprotokoll
 
-## 0.3.8 – 2026-12-01
+## 0.4.0 – 2026-12-01
 - EN: Each plant has a **Start Turbo** button and a **Turbo status** sensor. Turbo starts or joins a short TSUN live window and updates the existing PV and battery power sensors. The integration returns to regular cloud updates when the window ends or the connection is interrupted.
 - DE: Jede Anlage hat einen Button **Turbo starten** und einen Sensor **Turbo-Status**. Turbo startet oder übernimmt ein kurzes TSUN-Livefenster und aktualisiert die vorhandenen Sensoren für PV- und Batterieleistung. Nach Ablauf oder Verbindungsabbruch kehrt die Integration zur normalen Cloud-Abfrage zurück.
 
