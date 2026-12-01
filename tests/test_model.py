@@ -43,6 +43,15 @@ def test_charge_is_positive():
     assert out["battery_power"] == 15.0
 
 
+def test_turbo_updates_only_valid_power_fields():
+    assert model.turbo_power_values(
+        {"generationPower": 0, "batteryPower": 25, "batteryStatus": "DISCHARGE", "batterySoc": 42}
+    ) == {"pv_power": 0, "battery_power": -25}
+    assert model.turbo_power_values({"generation_power": float("inf"), "battery_power": -24.8}) == {
+        "battery_power": -24.8
+    }
+
+
 def test_offline_flag_and_timestamp():
     out = model.parse_station(STATION, FLOW_DISCHARGE, DEVICES)
     assert out["online"] is False

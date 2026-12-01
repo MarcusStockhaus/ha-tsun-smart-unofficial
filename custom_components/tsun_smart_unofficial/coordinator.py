@@ -1,13 +1,15 @@
 """Data update coordinator."""
 from __future__ import annotations
 
+import asyncio
+from contextlib import aclosing
 from datetime import timedelta
 import logging
 import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
@@ -24,6 +26,7 @@ from .model import (
     parse_station,
     plan_device_changes,
     storage_devices,
+    turbo_power_values,
     unit_values,
 )
 
@@ -50,6 +53,11 @@ class TsunCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]):
             update_interval=timedelta(minutes=minutes),
         )
         self.api = api
+        self._polled: dict[int, dict[str, Any]] = {}
+        self._turbo_tasks: dict[int, asyncio.Task[None]] = {}
+        self._turbo_states: dict[int, str] = {}
+        self._turbo_power: dict[int, dict[str, float]] = {}
+        self._turbo_stopping = False
         # Raw payloads of the last poll, used only by diagnostics.
         self.raw: dict[int, dict[str, Any]] = {}
         # What is remembered between polls and restarts: which storage unit is the main one of a plant,
@@ -60,6 +68,58 @@ class TsunCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]):
         self._loaded = False
         # Device identifiers that existed when the platforms were set up; a new one triggers a reload.
         self._known: set[str] | None = None
+
+    @callback
+    def turbo_state(self, station_id: int) -> str:
+        return self._turbo_states.get(station_id, "idle")
+
+    @callback
+    def async_start_turbo(self, station_id: int) -> None:
+        if self._turbo_stopping or station_id not in self.data or station_id in self._turbo_tasks:
+            return
+        self._turbo_states[station_id] = "starting"
+        self._turbo_tasks[station_id] = self.config_entry.async_create_background_task(
+            self.hass, self._async_run_turbo(station_id), "TSUN Turbo"
+        )
+        self.async_update_listeners()
+
+    async def _async_run_turbo(self, station_id: int) -> None:
+        state = "idle"
+        try:
+            async with aclosing(self.api.turbo_updates(station_id)) as updates:
+                async for record in updates:
+                    self._turbo_states[station_id] = "active"
+                    self._turbo_power.setdefault(station_id, {}).update(turbo_power_values(record))
+                    self._async_publish_turbo_data()
+        except (TsunApiError, TsunAuthError, TimeoutError):
+            state = "error"
+            _LOGGER.debug("TSUN Turbo ended before completion")
+        finally:
+            self._turbo_tasks.pop(station_id, None)
+            self._turbo_power.pop(station_id, None)
+            self._turbo_states[station_id] = state
+            if not self._turbo_stopping:
+                self._async_publish_turbo_data()
+                await self.async_request_refresh()
+
+    def _with_turbo_power(self) -> dict[int, dict[str, Any]]:
+        return {
+            sid: {**station, **self._turbo_power.get(sid, {})}
+            for sid, station in self._polled.items()
+        }
+
+    @callback
+    def _async_publish_turbo_data(self) -> None:
+        # Notify entities without resetting the REST schedule or clearing a failed poll.
+        self.data = self._with_turbo_power()
+        self.async_update_listeners()
+
+    async def async_stop_turbo(self) -> None:
+        self._turbo_stopping = True
+        tasks = list(self._turbo_tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _async_load_state(self) -> None:
         if self._loaded:
@@ -126,7 +186,8 @@ class TsunCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]):
         self.raw = raw
         self._sync_registry(result, now)
         self._store.async_delay_save(self._state_to_save, 10)
-        return result
+        self._polled = result
+        return self._with_turbo_power()
 
     def _sync_registry(self, data: dict[int, dict[str, Any]], now: float) -> None:
         """Disable, re-enable or finally remove devices of plants or storage units that appear or vanish.

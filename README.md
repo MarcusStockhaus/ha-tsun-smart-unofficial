@@ -59,8 +59,14 @@ The values of one update can come from slightly different moments: the cloud doe
 
 Systems with several storage units and devices that disappear are described under [Several storage units](#several-storage-units-in-one-plant) below.
 
-Values arrive about **every 5 minutes** (that is how often the logger reports to the cloud).
-Polling more often does not give newer data — the interval is configurable between 5 and 60 minutes.
+Regular readings arrive about **every 5 minutes**. You can set the regular polling interval to 5–60 minutes.
+
+### Turbo live readings
+
+Press **Start Turbo** on the plant device to update the existing PV and battery power sensors from TSUN's live stream.
+The **Turbo status** sensor tracks the session. On a DCU2000Lite, updates arrived roughly every 3–6 seconds during
+the approximately two-minute window. Home Assistant joins an active window when possible and resumes regular
+updates when Turbo ends. Each press starts at most one window. The available live fields depend on the plant.
 
 ### Offline behaviour
 The DCU's logger is **offline at night / when the battery is low** (seen at 20 % SoC). The cloud then keeps the
@@ -121,7 +127,8 @@ Copy `custom_components/tsun_smart_unofficial` into your Home Assistant `config/
 
 - Only a **SHA-256 hash of your password** is stored in Home Assistant (the cloud login expects exactly that hash). It is
   still a credential — protect your Home Assistant backups.
-- Credentials and data go **only to `pro.talent-monitoring.com`** (TSUN's cloud), nothing else.
+- The integration uses TSUN's cloud at `pro.talent-monitoring.com`. Turbo also sends the current access token
+  to TSUN's live stream at `push.talent-monitoring.com` over an encrypted WebSocket.
 - The client sends the same `User-Agent` as the app, because that is what the API was observed with.
 - Diagnostics downloads are redacted (serial numbers, address, coordinates, names, tokens, station and device IDs, set-up dates) — still skim them before posting. The file starts with a block `home_assistant` / `custom_components` that Home Assistant itself adds (it lists *all* your integrations): delete that block before you share the file.
 
@@ -129,7 +136,8 @@ Copy `custom_components/tsun_smart_unofficial` into your Home Assistant `config/
 
 The published [Terms of Service](https://pro.talent-monitoring.com/agreement_docs/service_en.html) (version of 30 Sep 2023)
 contain no explicit prohibition or permission for third-party/automated access. They ask users not to interfere with the proper
-functioning of the system. This integration polls only your own account every 5 minutes or slower, like the app. This is
+functioning of the system. Regular readings are polled every 5 minutes or slower. Turbo uses the live stream for a
+single window on demand. This is
 not legal advice; the terms may change.
 
 ## Help wanted: other devices

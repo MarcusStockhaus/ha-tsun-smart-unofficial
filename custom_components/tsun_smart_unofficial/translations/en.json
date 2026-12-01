@@ -51,6 +51,15 @@
   },
   "entity": {
     "sensor": {
+      "turbo_state": {
+        "name": "Turbo status",
+        "state": {
+          "idle": "Inactive",
+          "starting": "Starting",
+          "active": "Active",
+          "error": "Interrupted"
+        }
+      },
       "soc": {
         "name": "Battery SoC"
       },
@@ -211,6 +220,9 @@
       }
     },
     "button": {
+      "turbo": {
+        "name": "Start Turbo"
+      },
       "device_report": {
         "name": "Prepare device report"
       }

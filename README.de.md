@@ -59,8 +59,15 @@ Die Werte eines Updates können aus leicht unterschiedlichen Zeitpunkten stammen
 
 Systeme mit mehreren Speichern und Geräte, die verschwinden, sind weiter unten unter [Mehrere Speicher in einer Anlage](#mehrere-speicher-in-einer-anlage) beschrieben.
 
-Die Werte kommen etwa **alle 5 Minuten** (so oft meldet der Logger an die Cloud). Häufigeres Abfragen bringt keine neueren
-Daten – das Intervall ist zwischen 5 und 60 Minuten einstellbar.
+Die regulären Messwerte kommen etwa **alle 5 Minuten**. Das Abfrageintervall ist zwischen 5 und 60 Minuten einstellbar.
+
+### Turbo-Livewerte
+
+Drücke am Anlagengerät **Turbo starten**, um die vorhandenen Sensoren für PV- und Batterieleistung über den
+TSUN-Livestream zu aktualisieren. Der Sensor **Turbo-Status** zeigt den Zustand an. Am DCU2000Lite kamen
+im rund zweiminütigen Fenster etwa alle 3–6 Sekunden neue Daten. Home Assistant verbindet sich nach Möglichkeit
+mit einem bereits laufenden Fenster und kehrt danach zur normalen Abfrage zurück. Ein Tastendruck startet
+höchstens ein Fenster. Welche Livewerte verfügbar sind, hängt von der Anlage ab.
 
 ### Verhalten bei „offline“
 Der Logger des DCU ist **nachts bzw. bei niedrigem Akkustand offline** (beobachtet bei 20 % SoC). Die Cloud behält dann die
@@ -121,7 +128,8 @@ Vorschlag (eigenes System des Autors, wird noch überprüft):
 
 - In Home Assistant wird nur ein **SHA-256-Hash deines Passworts** gespeichert (genau diesen Hash erwartet der Cloud-Login).
   Er ist trotzdem eine Zugangsinformation – schütze deine Home-Assistant-Backups.
-- Zugangsdaten und Daten gehen **nur an `pro.talent-monitoring.com`** (TSUNs Cloud), sonst nirgendwohin.
+- Die Integration verwendet TSUNs Cloud unter `pro.talent-monitoring.com`. Bei Turbo sendet sie den aktuellen
+  Zugriffstoken zusätzlich über einen verschlüsselten WebSocket an TSUNs Livestream unter `push.talent-monitoring.com`.
 - Der Client sendet denselben `User-Agent` wie die App, weil die Schnittstelle so beobachtet wurde.
 - Heruntergeladene Diagnosedaten sind geschwärzt (Seriennummern, Adresse, Koordinaten, Namen, Tokens, Stations- und Geräte-IDs, Einrichtungsdatum) – trotzdem vor dem
   Veröffentlichen kurz durchsehen. Am Anfang steht ein Block `home_assistant` / `custom_components`, den Home Assistant selbst ergänzt (er listet *alle* deine Integrationen): diesen Block vor dem Teilen löschen.
@@ -130,8 +138,9 @@ Vorschlag (eigenes System des Autors, wird noch überprüft):
 
 Die veröffentlichten [Nutzungsbedingungen](https://pro.talent-monitoring.com/agreement_docs/service_de.html) (Stand 30.09.2023)
 enthalten weder ein ausdrückliches Verbot noch eine Erlaubnis für Zugriffe durch Dritte oder automatisierte Abfragen. Sie
-verlangen, den ordnungsgemäßen Betrieb des Systems nicht zu stören. Diese Integration fragt nur dein eigenes Konto im
-5-Minuten-Takt oder langsamer ab, wie die App. Das ist keine Rechtsberatung; die Bedingungen können sich ändern.
+verlangen, den ordnungsgemäßen Betrieb des Systems nicht zu stören. Die reguläre Abfrage läuft im 5-Minuten-Takt
+oder langsamer. Turbo nutzt den Livestream für ein einzelnes Fenster auf Abruf. Das ist keine Rechtsberatung;
+die Bedingungen können sich ändern.
 
 ## Mithilfe gesucht: weitere Geräte
 

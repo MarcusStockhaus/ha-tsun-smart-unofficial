@@ -51,6 +51,15 @@
   },
   "entity": {
     "sensor": {
+      "turbo_state": {
+        "name": "Turbo-Status",
+        "state": {
+          "idle": "Inaktiv",
+          "starting": "Startet",
+          "active": "Aktiv",
+          "error": "Unterbrochen"
+        }
+      },
       "soc": {
         "name": "Akku-SoC"
       },
@@ -211,6 +220,9 @@
       }
     },
     "button": {
+      "turbo": {
+        "name": "Turbo starten"
+      },
       "device_report": {
         "name": "Geräte-Bericht vorbereiten"
       }

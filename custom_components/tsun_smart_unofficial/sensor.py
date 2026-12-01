@@ -300,6 +300,12 @@ UNIT_SENSORS: tuple[TsunSensorDescription, ...] = (
     *DEVICE_SENSORS,
     LOGGER_SIGNAL,
 )
+TURBO_STATE = SensorEntityDescription(
+    key="turbo_state",
+    translation_key="turbo_state",
+    device_class=SensorDeviceClass.ENUM,
+    options=["idle", "starting", "active", "error"],
+)
 
 
 async def async_setup_entry(
@@ -316,12 +322,13 @@ async def async_setup_entry(
             return description.dev_field in data["dev"]
         return description.value_fn(data) is not None
 
-    entities: list[TsunSensor] = [
+    entities: list[TsunEntity] = [
         TsunSensor(coordinator, station_id, description)
         for station_id, data in coordinator.data.items()
         for description in (*SENSORS, *DEVICE_SENSORS, *METER_SENSORS)
         if wanted(description, data)
     ]
+    entities.extend(TsunTurboState(coordinator, station_id, TURBO_STATE) for station_id in coordinator.data)
     # Further storage units of a station (e.g. two DCU2000Lite in one plant) get their own device and entities.
     # Their keys carry the cloud device id so the unique ids of the first unit stay unchanged.
     for station_id, data in coordinator.data.items():
@@ -342,3 +349,9 @@ class TsunSensor(TsunEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         return self.entity_description.value_fn(self.station)
+
+
+class TsunTurboState(TsunEntity, SensorEntity):
+    @property
+    def native_value(self) -> str:
+        return self.coordinator.turbo_state(self._station_id)

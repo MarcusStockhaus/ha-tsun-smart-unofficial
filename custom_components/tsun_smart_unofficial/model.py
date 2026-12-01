@@ -5,6 +5,7 @@ This module has no Home Assistant imports so it can be unit-tested stand-alone.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from datetime import datetime, timezone, tzinfo
 from typing import Any
@@ -24,6 +25,24 @@ def _signed_battery_power(flow: dict[str, Any]) -> float | None:
         return None
     status = str(flow.get("batteryStatus") or "").upper()
     return -abs(power) if status == "DISCHARGE" else abs(power)
+
+
+def turbo_power_values(record: dict[str, Any]) -> dict[str, float]:
+    """Translate the confirmed live power fields into station sensor values."""
+    values = {}
+    for primary, alternate, sensor in (
+        ("generationPower", "generation_power", "pv_power"),
+        ("batteryPower", "battery_power", "battery_power"),
+    ):
+        power = record.get(primary, record.get(alternate))
+        if type(power) not in (int, float) or not math.isfinite(power):
+            continue
+        if sensor == "battery_power":
+            status = record.get("batteryStatus", record.get("battery_status"))
+            if status:
+                power = _signed_battery_power({"batteryPower": power, "batteryStatus": status})
+        values[sensor] = power
+    return values
 
 
 def _timestamp(value: Any) -> datetime | None:

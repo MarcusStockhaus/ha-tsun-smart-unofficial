@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+import json
 import time
 from datetime import datetime
 from typing import Any
@@ -30,6 +32,7 @@ class TsunSmartApi:
         self._access: str | None = None
         self._refresh: str | None = None
         self._expires = 0.0
+        self._token_lock = asyncio.Lock()
 
     async def _token_request(self, data: dict[str, Any]) -> None:
         try:
@@ -65,22 +68,24 @@ class TsunSmartApi:
         )
 
     async def _ensure_token(self) -> None:
-        if self._access and time.time() < self._expires:
-            return
-        if self._refresh:
-            try:
-                await self._token_request(
-                    {"grant_type": "refresh_token", "refresh_token": self._refresh, "client_id": CLIENT_ID}
-                )
+        async with self._token_lock:
+            if self._access and time.time() < self._expires:
                 return
-            except (TsunAuthError, TsunApiError):
-                self._refresh = None
-        await self.login()
+            if self._refresh:
+                try:
+                    await self._token_request(
+                        {"grant_type": "refresh_token", "refresh_token": self._refresh, "client_id": CLIENT_ID}
+                    )
+                    return
+                except (TsunAuthError, TsunApiError):
+                    self._refresh = None
+            await self.login()
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         for attempt in (1, 2):
             await self._ensure_token()
-            headers = {"Authorization": f"bearer {self._access}", "User-Agent": USER_AGENT}
+            access = self._access
+            headers = {"Authorization": f"bearer {access}", "User-Agent": USER_AGENT}
             try:
                 async with self._session.request(
                     method,
@@ -90,7 +95,8 @@ class TsunSmartApi:
                     **kwargs,
                 ) as resp:
                     if resp.status == 401 and attempt == 1:
-                        self._access = None
+                        if self._access == access:
+                            self._access = None
                         continue
                     if resp.status == 401:
                         raise TsunAuthError("Token rejected")
@@ -122,6 +128,98 @@ class TsunSmartApi:
             f"?year={now.year}&month={now.month}&day={now.day}",
         )
         return (result or {}).get("stationCurrentDto") or {}
+
+    async def turbo_updates(self, station_id: int) -> AsyncIterator[dict[str, Any]]:
+        """Join or start one fast-refresh window. Never restart it automatically."""
+        route = f"/station-s/station/{station_id}/refresh"
+        subscription = {"subscribeIds": [f"S_{station_id}_fast"]}
+        clock = asyncio.get_running_loop().time
+        try:
+            async with asyncio.timeout(165), self._session.ws_connect(
+                "wss://push.talent-monitoring.com/", max_msg_size=256 * 1024
+            ) as socket:
+                await self._ensure_token()
+                await socket.send_json({"reqCode": "auth", "param": {"token": self._access}})
+                heartbeat = 5.0
+                connected_at = clock()
+                next_heartbeat = connected_at + heartbeat
+                next_status = None
+                start_deadline = None
+                active = False
+                try:
+                    while True:
+                        now = clock()
+                        if next_status is None and now - connected_at >= 15:
+                            raise TsunApiError("TSUN Turbo subscription timed out")
+                        if now >= next_heartbeat:
+                            await socket.send_json({"reqCode": "heart_beat", "param": {}})
+                            next_heartbeat = now + heartbeat
+                        if next_status is not None and now >= next_status:
+                            status = await self._turbo_status(route)
+                            if status == "NOT_START" and active:
+                                return
+                            if status == "ENABLE" and not active:
+                                active = True
+                                yield {}
+                            if not active and start_deadline is not None and now >= start_deadline:
+                                raise TsunApiError("TSUN Turbo did not become active")
+                            next_status = clock() + 4
+                        wake = min(next_heartbeat, next_status) if next_status is not None else next_heartbeat
+                        try:
+                            frame = await socket.receive(timeout=max(0.01, wake - clock()))
+                        except TimeoutError:
+                            continue
+                        if frame.type in {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR}:
+                            raise TsunApiError("TSUN Turbo disconnected")
+                        if frame.type != aiohttp.WSMsgType.TEXT:
+                            continue
+                        message = json.loads(frame.data)
+                        if not isinstance(message, dict):
+                            continue
+                        code, data = message.get("requestCode"), message.get("data")
+                        if code in ("auth", "batch_subscribe", "update_status") and str(message.get("code")) != "200":
+                            raise TsunApiError(f"TSUN Turbo rejected {code}")
+                        if code == "auth":
+                            if not isinstance(data, dict) or not data.get("sessionId"):
+                                raise TsunApiError("TSUN Turbo did not provide a session")
+                            interval = data.get("heartBeatInterval")
+                            if isinstance(interval, (int, float)) and 0 < interval <= 60:
+                                heartbeat = interval
+                                next_heartbeat = clock() + heartbeat
+                            await socket.send_json(
+                                {"reqCode": "update_status", "param": {"sessionId": data["sessionId"], "status": 1}}
+                            )
+                            await socket.send_json({"reqCode": "batch_subscribe", "param": subscription})
+                        elif code == "batch_subscribe" and next_status is None:
+                            if await self._turbo_status(route) == "NOT_START":
+                                await self._request("POST", f"{route}/publish", json={})
+                            next_status = clock()
+                            start_deadline = next_status + 25
+                        elif next_status is not None and message.get("bizCode") == "station":
+                            if isinstance(data, str):
+                                data = json.loads(data)
+                            for record in data if isinstance(data, list) else [data]:
+                                if not isinstance(record, dict):
+                                    continue
+                                record_id = record.get("station_id") or record.get("stationId") or record.get("station_id_str")
+                                if str(record_id) == str(station_id):
+                                    active = True
+                                    yield record
+                finally:
+                    if next_status is not None and not socket.closed:
+                        try:
+                            await socket.send_json({"reqCode": "batch_unsubscribe", "param": subscription})
+                        except (aiohttp.ClientError, OSError):
+                            pass
+        except (aiohttp.ClientError, OSError, ValueError) as err:
+            raise TsunApiError("Cannot receive TSUN Turbo updates") from err
+
+    async def _turbo_status(self, route: str) -> str:
+        result = await self._request("GET", f"{route}/status")
+        status = result.get("status") if isinstance(result, dict) else None
+        if status not in ("NOT_START", "STARTING", "ENABLE"):
+            raise TsunApiError("Unrecognised TSUN Turbo status")
+        return status
 
     async def device_data(self, station_id: int, device_id: int) -> dict[str, Any]:
         """Real-time values of one device (battery voltage, temperatures, ...), as the app's device screen shows them."""

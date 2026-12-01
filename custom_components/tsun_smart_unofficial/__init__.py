@@ -71,4 +71,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: TsunConfigEntry) -> Non
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TsunConfigEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    await entry.runtime_data.async_stop_turbo()
+    return True
