@@ -68,6 +68,7 @@ TSUN-Livestream zu aktualisieren. Der Sensor **Turbo-Status** zeigt den Zustand 
 im rund zweiminütigen Fenster etwa alle 3–6 Sekunden neue Daten. Home Assistant verbindet sich nach Möglichkeit
 mit einem bereits laufenden Fenster und kehrt danach zur normalen Abfrage zurück. Ein Tastendruck startet
 höchstens ein Fenster. Welche Livewerte verfügbar sind, hängt von der Anlage ab.
+Details stehen in der [WebSocket-Dokumentation mit Testergebnissen](docs/API.de.md#turbo-websocket).
 
 ### Verhalten bei „offline“
 Der Logger des DCU ist **nachts bzw. bei niedrigem Akkustand offline** (beobachtet bei 20 % SoC). Die Cloud behält dann die

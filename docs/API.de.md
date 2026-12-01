@@ -40,3 +40,39 @@ Weitere gesehene, noch ungenutzte Endpunkte: `…/summary/overview` (Online-Zäh
 Weitere in Geräte-Berichten gesehene Gerätetypen (nur Struktur, keine Werte geprüft):
 - `deviceType` 5 = Smart Meter, der an die DCU meldet. Gesehen mit einem EcoTracker IR (Produkt `0_0084_5`, vom Besitzer emuliert) und laut Nutzerbericht einem Shelly Pro 3EM (Produkt `0_0517_5`).
 - `deviceType` 15 = laut Nutzerbericht ein TSUN-Mikrowechselrichter (MS-Serie) mit eigenem Logger (Typ 18, Produkt `35_…`). Er hat `generationPower` und `generationToday`. Dieses System war vom Besitzer aus der Cloud ausgeschlossen, daher zeigten beide Geräte Status 3; die Felder wurden nie mit Werten gesehen, und die Integration legt für diesen Typ keine Sensoren an.
+
+## Turbo-WebSocket
+
+Turbo nutzt zwei Hosts der TSUN-Cloud. Die REST-Schnittstelle unter `https://pro.talent-monitoring.com` steuert das Messfenster. Der WebSocket unter `wss://push.talent-monitoring.com/` liefert die Messwerte. Beim Test mit dem DCU2000Lite lieferte häufigeres Abfragen der üblichen REST-Messendpunkte keine vergleichbaren Livewerte.
+
+### Messfenster öffnen
+
+1. WebSocket öffnen und `auth` mit dem OAuth-Zugriffstoken als JSON-Nachricht senden. Der Token steht ohne den Präfix `Bearer` im JSON. Ein erfolgreicher WebSocket-Handshake oder ein OAuth-Header allein startete im lokalen Test keine Datenübertragung.
+2. Nach erfolgreicher Anmeldung `update_status` mit der gelieferten `data.sessionId` und `status: 1` senden. Anschließend den Kanal `S_<stationId>_fast` per `batch_subscribe` abonnieren. Bestätigungen verwenden `requestCode` und `code` (bei Erfolg `200`).
+3. Nach der Abobestätigung `GET /station-s/station/{stationId}/refresh/status` aufrufen. Bei `NOT_START` startet `POST /station-s/station/{stationId}/refresh/publish` mit dem JSON-Body `{}` ein Fenster. Die REST-Aufrufe verwenden den üblichen OAuth-Header. Bei `STARTING` oder `ENABLE` übernimmt Home Assistant das laufende Fenster. Die beobachtete Folge lautet `NOT_START → STARTING → ENABLE → NOT_START`.
+4. Während der Verbindung sendet Home Assistant `heart_beat` als Anwendungsnachricht. Standardmäßig geschieht das alle fünf Sekunden. Liefert die Authentifizierung ein gültiges `data.heartBeatInterval`, übernimmt HA dieses Intervall in Sekunden. Ist der Socket beim Beenden noch offen, versucht HA das Abo abzumelden und schließt anschließend die Verbindung.
+
+Beispielnachrichten mit Platzhaltern für Token, Sitzung und Anlage:
+
+```jsonl
+{"reqCode":"auth","param":{"token":"<access_token>"}}
+{"reqCode":"update_status","param":{"sessionId":"<session_id>","status":1}}
+{"reqCode":"batch_subscribe","param":{"subscribeIds":["S_<stationId>_fast"]}}
+{"reqCode":"heart_beat","param":{}}
+{"reqCode":"batch_unsubscribe","param":{"subscribeIds":["S_<stationId>_fast"]}}
+```
+
+### Messpakete und Home Assistant
+
+- Anlagenpakete tragen `bizCode: "station"`. Der Client akzeptiert ein Objekt oder Array in `data`, auch als JSON-Zeichenkette. Er gleicht `stationId`, `station_id` oder `station_id_str` mit der abonnierten Anlage ab.
+- Der getestete DCU2000Lite lieferte `generationPower`, `batteryPower`, `batteryStatus`, `chargePower`, `stationId`, `supplyStatus` und `systemId`. Version 0.4.0 aktualisiert damit die bestehenden Anlagensensoren für PV- und Batterieleistung. Für die Batterieleistung gilt weiterhin positiv beim Laden und negativ beim Entladen. Die übrigen Sensorwerte kommen weiter per REST.
+- Pro Tastendruck sendet Home Assistant höchstens eine Startanfrage. Weitere Tastendrücke werden während des laufenden Vorgangs für dieselbe Anlage ignoriert. Live-Leistungswerte haben während Turbo Vorrang vor den regulär abgefragten Werten. Bei Ablauf oder Verbindungsfehler verwirft HA die Livewerte und stößt eine normale Abfrage an. Ein Abbruch erscheint im Turbo-Status.
+- Der Client prüft den Fensterstatus etwa alle vier Sekunden. Nach dem Senden der Anmeldung bleiben 15 Sekunden bis zur Abobestätigung. Nach dem Abo und der Status- beziehungsweise Startabfrage bleiben 25 Sekunden bis zur Aktivierung. Insgesamt ist der Vorgang clientseitig auf 165 Sekunden begrenzt.
+
+### Testergebnisse und Grenzen
+
+Am 1. Dezember 2026 bestätigten die Android-App TSUN Smart 1.0.25 und ein Direktversuch an einem DCU2000Lite die Nachrichtenfolge. In den ersten Stichproben kamen etwa alle 3–6 Sekunden neue Daten. Beim Grenztest trafen 25 Anlagenpakete ein. Das letzte kam rund 122 Sekunden nach Testbeginn, bei etwa 124 Sekunden wurde `NOT_START` erkannt. In den folgenden 15 Sekunden blieb der WebSocket offen und es kamen keine weiteren Anlagenpakete. Ein einmaliger Neustart lieferte HTTP 200. Auf derselben Verbindung und demselben Abo kam 3,6 Sekunden später wieder ein Anlagenpaket.
+
+Damit ist ein Neustart nach der beobachteten Pause belegt. Kürzere Pausen, Limits für wiederholte Starts, Auswirkungen auf Gerät und Cloud sowie Dauerbetrieb sind offen. Turbo für einzelne Geräte und der Umfang der Livewerte bei anderen Modellen sind ebenfalls offen. Die Integration verlängert das Fenster nicht automatisch. Zugriffstoken, Sitzungs-IDs und echte Anlagen-IDs gehören weder in Logs noch in öffentliche Issues.
+
+Siehe [API-Client](../custom_components/tsun_smart_unofficial/api.py), [Coordinator](../custom_components/tsun_smart_unofficial/coordinator.py) und [Issue #5](https://github.com/MarcusStockhaus/ha-tsun-smart-unofficial/issues/5).

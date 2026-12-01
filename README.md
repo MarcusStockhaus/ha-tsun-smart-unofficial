@@ -67,6 +67,7 @@ Press **Start Turbo** on the plant device to update the existing PV and battery 
 The **Turbo status** sensor tracks the session. On a DCU2000Lite, updates arrived roughly every 3–6 seconds during
 the approximately two-minute window. Home Assistant joins an active window when possible and resumes regular
 updates when Turbo ends. Each press starts at most one window. The available live fields depend on the plant.
+See the [Turbo WebSocket protocol and test results](docs/API.md#turbo-websocket).
 
 ### Offline behaviour
 The DCU's logger is **offline at night / when the battery is low** (seen at 20 % SoC). The cloud then keeps the
