@@ -13,6 +13,9 @@ import aiohttp
 from .const import BASE_URL, CLIENT_ID, REQUEST_TIMEOUT, USER_AGENT
 from .model import hash_password, is_auth_failure  # noqa: F401  (hash_password re-exported)
 
+_TURBO_STATUS_INTERVAL = 4
+_TURBO_FRAME_TIMEOUT = 35
+
 
 class TsunAuthError(Exception):
     """Login or token refresh was rejected."""
@@ -20,6 +23,10 @@ class TsunAuthError(Exception):
 
 class TsunApiError(Exception):
     """Any other API or network error."""
+
+    def __init__(self, message: str, *, http_status: int | None = None) -> None:
+        super().__init__(message)
+        self.http_status = http_status
 
 
 class TsunSmartApi:
@@ -101,7 +108,7 @@ class TsunSmartApi:
                     if resp.status == 401:
                         raise TsunAuthError("Token rejected")
                     if resp.status != 200:
-                        raise TsunApiError(f"{path}: HTTP {resp.status}")
+                        raise TsunApiError(f"{path}: HTTP {resp.status}", http_status=resp.status)
                     return await resp.json(content_type=None)
             except (aiohttp.ClientError, asyncio.TimeoutError) as err:
                 raise TsunApiError(f"{path}: {err}") from err
@@ -129,13 +136,17 @@ class TsunSmartApi:
         )
         return (result or {}).get("stationCurrentDto") or {}
 
-    async def turbo_updates(self, station_id: int) -> AsyncIterator[dict[str, Any]]:
-        """Join or start one fast-refresh window. Never restart it automatically."""
+    async def turbo_updates(
+        self, station_id: int, *, duration: int | None = None, restart_delay: int = 0
+    ) -> AsyncIterator[dict[str, Any] | None]:
+        """Yield readings, an empty active marker or None between test windows."""
         route = f"/station-s/station/{station_id}/refresh"
         subscription = {"subscribeIds": [f"S_{station_id}_fast"]}
         clock = asyncio.get_running_loop().time
+        deadline = clock() + (165 if duration is None else duration)
+        timeout = asyncio.timeout_at(deadline)
         try:
-            async with asyncio.timeout(165), self._session.ws_connect(
+            async with timeout, self._session.ws_connect(
                 "wss://push.talent-monitoring.com/", max_msg_size=256 * 1024
             ) as socket:
                 await self._ensure_token()
@@ -145,25 +156,48 @@ class TsunSmartApi:
                 next_heartbeat = connected_at + heartbeat
                 next_status = None
                 start_deadline = None
+                restart_at = None
                 active = False
+                frame_deadline = None
                 try:
                     while True:
                         now = clock()
                         if next_status is None and now - connected_at >= 15:
                             raise TsunApiError("TSUN Turbo subscription timed out")
+                        if duration is not None and frame_deadline is not None and now >= frame_deadline:
+                            raise TsunApiError("TSUN Turbo stopped delivering station data")
                         if now >= next_heartbeat:
                             await socket.send_json({"reqCode": "heart_beat", "param": {}})
                             next_heartbeat = now + heartbeat
                         if next_status is not None and now >= next_status:
                             status = await self._turbo_status(route)
                             if status == "NOT_START" and active:
-                                return
+                                if duration is None:
+                                    return
+                                active = False
+                                restart_at = clock() + restart_delay
+                                start_deadline = None
+                                frame_deadline = None
+                                yield None
+                            if restart_at is not None:
+                                if status != "NOT_START":
+                                    restart_at = None
+                                    start_deadline = clock() + 25
+                                elif clock() >= restart_at:
+                                    if clock() >= deadline:
+                                        return
+                                    await self._start_turbo_window(route)
+                                    restart_at = None
+                                    start_deadline = clock() + 25
                             if status == "ENABLE" and not active:
                                 active = True
+                                frame_deadline = clock() + _TURBO_FRAME_TIMEOUT
                                 yield {}
                             if not active and start_deadline is not None and now >= start_deadline:
                                 raise TsunApiError("TSUN Turbo did not become active")
-                            next_status = clock() + 4
+                            next_status = clock() + _TURBO_STATUS_INTERVAL
+                            if restart_at is not None:
+                                next_status = min(next_status, restart_at)
                         wake = min(next_heartbeat, next_status) if next_status is not None else next_heartbeat
                         try:
                             frame = await socket.receive(timeout=max(0.01, wake - clock()))
@@ -192,7 +226,7 @@ class TsunSmartApi:
                             await socket.send_json({"reqCode": "batch_subscribe", "param": subscription})
                         elif code == "batch_subscribe" and next_status is None:
                             if await self._turbo_status(route) == "NOT_START":
-                                await self._request("POST", f"{route}/publish", json={})
+                                await self._start_turbo_window(route)
                             next_status = clock()
                             start_deadline = next_status + 25
                         elif next_status is not None and message.get("bizCode") == "station":
@@ -203,7 +237,10 @@ class TsunSmartApi:
                                     continue
                                 record_id = record.get("station_id") or record.get("stationId") or record.get("station_id_str")
                                 if str(record_id) == str(station_id):
+                                    if restart_at is not None:
+                                        continue
                                     active = True
+                                    frame_deadline = clock() + _TURBO_FRAME_TIMEOUT
                                     yield record
                 finally:
                     if next_status is not None and not socket.closed:
@@ -211,8 +248,19 @@ class TsunSmartApi:
                             await socket.send_json({"reqCode": "batch_unsubscribe", "param": subscription})
                         except (aiohttp.ClientError, OSError):
                             pass
+        except TimeoutError:
+            if duration is None or not timeout.expired():
+                raise
         except (aiohttp.ClientError, OSError, ValueError) as err:
             raise TsunApiError("Cannot receive TSUN Turbo updates") from err
+
+    async def _start_turbo_window(self, route: str) -> None:
+        try:
+            await self._request("POST", f"{route}/publish", json={})
+        except TsunApiError as err:
+            # Another client may start Turbo between our status check and POST.
+            if err.http_status != 412 or await self._turbo_status(route) == "NOT_START":
+                raise
 
     async def _turbo_status(self, route: str) -> str:
         result = await self._request("GET", f"{route}/status")

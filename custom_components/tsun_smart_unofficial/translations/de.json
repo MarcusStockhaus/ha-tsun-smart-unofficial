@@ -57,6 +57,7 @@
           "idle": "Inaktiv",
           "starting": "Startet",
           "active": "Aktiv",
+          "waiting": "Zwischen zwei Fenstern",
           "error": "Unterbrochen"
         }
       },
@@ -219,7 +220,21 @@
         "name": "Online"
       }
     },
+    "number": {
+      "turbo_duration": {
+        "name": "Turbo-Testdauer"
+      },
+      "turbo_restart_delay": {
+        "name": "Turbo-Pause zwischen Fenstern"
+      }
+    },
     "button": {
+      "turbo_test": {
+        "name": "Turbo-Testlauf starten"
+      },
+      "turbo_stop": {
+        "name": "Turbo stoppen"
+      },
       "turbo": {
         "name": "Turbo starten"
       },

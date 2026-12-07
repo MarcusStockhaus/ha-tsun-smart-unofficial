@@ -20,13 +20,19 @@ REPORT = ButtonEntityDescription(
     entity_category=EntityCategory.DIAGNOSTIC,
 )
 TURBO = ButtonEntityDescription(key="turbo", translation_key="turbo")
+TURBO_TEST = ButtonEntityDescription(key="turbo_test", translation_key="turbo_test")
+TURBO_STOP = ButtonEntityDescription(key="turbo_stop", translation_key="turbo_stop")
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: TsunConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator = entry.runtime_data
     first = next(iter(coordinator.data), None)
-    entities = [TsunTurboButton(coordinator, station_id, TURBO) for station_id in coordinator.data]
+    entities: list[TsunEntity] = [
+        TsunTurboButton(coordinator, station_id, description)
+        for station_id in coordinator.data
+        for description in (TURBO, TURBO_TEST, TURBO_STOP)
+    ]
     if first is not None:
         entities.append(TsunReportButton(coordinator, first, REPORT))
     async_add_entities(entities)
@@ -34,7 +40,10 @@ async def async_setup_entry(
 
 class TsunTurboButton(TsunEntity, ButtonEntity):
     async def async_press(self) -> None:
-        self.coordinator.async_start_turbo(self._station_id)
+        if self.entity_description.key == TURBO_STOP.key:
+            await self.coordinator.async_stop_turbo_station(self._station_id)
+        else:
+            self.coordinator.async_start_turbo(self._station_id, test_run=self.entity_description.key == TURBO_TEST.key)
 
 
 class TsunReportButton(TsunEntity, ButtonEntity):

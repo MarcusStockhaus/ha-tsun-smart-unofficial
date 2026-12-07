@@ -57,6 +57,8 @@ class TsunCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]):
         self._turbo_tasks: dict[int, asyncio.Task[None]] = {}
         self._turbo_states: dict[int, str] = {}
         self._turbo_power: dict[int, dict[str, float]] = {}
+        self._turbo_stats: dict[int, dict[str, Any]] = {}
+        self._turbo_options: dict[int, dict[str, int]] = {}
         self._turbo_stopping = False
         # Raw payloads of the last poll, used only by diagnostics.
         self.raw: dict[int, dict[str, Any]] = {}
@@ -74,33 +76,99 @@ class TsunCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]):
         return self._turbo_states.get(station_id, "idle")
 
     @callback
-    def async_start_turbo(self, station_id: int) -> None:
+    def turbo_stats(self, station_id: int) -> dict[str, Any]:
+        return dict(self._turbo_stats.get(station_id, {}))
+
+    @callback
+    def turbo_option(self, station_id: int, key: str, default: int) -> int:
+        return self._turbo_options.get(station_id, {}).get(key, default)
+
+    @callback
+    def async_set_turbo_option(self, station_id: int, key: str, value: int) -> None:
+        self._turbo_options.setdefault(station_id, {})[key] = value
+
+    @callback
+    def async_start_turbo(self, station_id: int, *, test_run: bool = False) -> None:
         if self._turbo_stopping or station_id not in self.data or station_id in self._turbo_tasks:
             return
         self._turbo_states[station_id] = "starting"
+        minutes = self.turbo_option(station_id, "turbo_duration", 10) if test_run else None
+        delay = self.turbo_option(station_id, "turbo_restart_delay", 0) if test_run else 0
+        self._turbo_stats[station_id] = {
+            "requested_minutes": minutes,
+            "restart_delay_seconds": delay,
+            "windows": 0,
+            "power_frames": 0,
+        }
         self._turbo_tasks[station_id] = self.config_entry.async_create_background_task(
-            self.hass, self._async_run_turbo(station_id), "TSUN Turbo"
+            self.hass, self._async_run_turbo(station_id, minutes, delay), "TSUN Turbo"
         )
         self.async_update_listeners()
 
-    async def _async_run_turbo(self, station_id: int) -> None:
+    async def _async_run_turbo(self, station_id: int, minutes: int | None, delay: int) -> None:
         state = "idle"
+        clock = asyncio.get_running_loop().time
+        started = clock()
+        stats = self._turbo_stats[station_id]
+        last_frame = None
+        between_windows = False
         try:
-            async with aclosing(self.api.turbo_updates(station_id)) as updates:
+            async with aclosing(self.api.turbo_updates(
+                station_id, duration=minutes * 60 if minutes is not None else None, restart_delay=delay
+            )) as updates:
                 async for record in updates:
-                    self._turbo_states[station_id] = "active"
-                    self._turbo_power.setdefault(station_id, {}).update(turbo_power_values(record))
+                    if record is None:
+                        self._turbo_states[station_id] = "waiting"
+                        between_windows = True
+                    else:
+                        if self.turbo_state(station_id) != "active":
+                            stats["windows"] += 1
+                        self._turbo_states[station_id] = "active"
+                        values = turbo_power_values(record)
+                        if values:
+                            now = clock()
+                            stats["power_frames"] += 1
+                            if last_frame is not None:
+                                gap = round(now - last_frame, 2)
+                                stats["max_gap_seconds"] = max(gap, stats.get("max_gap_seconds", 0))
+                                if between_windows:
+                                    stats["last_window_gap_seconds"] = gap
+                                    stats["max_window_gap_seconds"] = max(gap, stats.get("max_window_gap_seconds", 0))
+                            between_windows = False
+                            last_frame = now
+                            self._turbo_power.setdefault(station_id, {}).update(values)
                     self._async_publish_turbo_data()
-        except (TsunApiError, TsunAuthError, TimeoutError):
+            stats["result"] = "finished"
+        except asyncio.CancelledError:
+            stats["result"] = "stopped"
+            raise
+        except (TsunApiError, TsunAuthError, TimeoutError) as err:
             state = "error"
+            stats["result"] = "interrupted"
+            if isinstance(err, TsunApiError) and err.http_status:
+                stats["http_status"] = err.http_status
             _LOGGER.debug("TSUN Turbo ended before completion")
         finally:
+            stats["elapsed_seconds"] = round(clock() - started, 1)
             self._turbo_tasks.pop(station_id, None)
             self._turbo_power.pop(station_id, None)
             self._turbo_states[station_id] = state
             if not self._turbo_stopping:
                 self._async_publish_turbo_data()
                 await self.async_request_refresh()
+
+    async def async_stop_turbo_station(self, station_id: int) -> None:
+        task = self._turbo_tasks.get(station_id)
+        if task is None:
+            return
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if self._turbo_tasks.get(station_id) is task:
+            # Cancellation before the task first ran bypasses its finally block.
+            self._turbo_tasks.pop(station_id)
+            self._turbo_states[station_id] = "idle"
+            self._turbo_stats[station_id]["result"] = "stopped"
+            self.async_update_listeners()
 
     def _with_turbo_power(self) -> dict[int, dict[str, Any]]:
         return {

@@ -54,6 +54,7 @@ async def async_get_config_entry_diagnostics(
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
         "options": dict(entry.options),
+        "turbo": {labels[str(k)]: coordinator.turbo_stats(k) for k in coordinator.data},
         "parsed": async_redact_data(
             {labels[str(k)]: {**v, "last_update": str(v["last_update"])} for k, v in coordinator.data.items()},
             TO_REDACT,

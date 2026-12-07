@@ -63,12 +63,27 @@ Die regulären Messwerte kommen etwa **alle 5 Minuten**. Das Abfrageintervall is
 
 ### Turbo-Livewerte
 
-Drücke am Anlagengerät **Turbo starten**, um die vorhandenen Sensoren für PV- und Batterieleistung über den
-TSUN-Livestream zu aktualisieren. Der Sensor **Turbo-Status** zeigt den Zustand an. Am DCU2000Lite kamen
+Am Anlagengerät startet der Button **Turbo starten** die Aktualisierung der vorhandenen Sensoren für PV- und
+Batterieleistung über den TSUN-Livestream. Der Sensor **Turbo-Status** zeigt den Zustand an. Am DCU2000Lite kamen
 im rund zweiminütigen Fenster etwa alle 3–6 Sekunden neue Daten. Home Assistant verbindet sich nach Möglichkeit
 mit einem bereits laufenden Fenster und kehrt danach zur normalen Abfrage zurück. Ein Tastendruck startet
 höchstens ein Fenster. Welche Livewerte verfügbar sind, hängt von der Anlage ab.
 Details stehen in der [WebSocket-Dokumentation mit Testergebnissen](docs/API.de.md#turbo-websocket).
+
+Für längere Versuche sind die **Turbo-Testdauer** (1–1440 Minuten) und optional die **Turbo-Pause zwischen
+Fenstern** (0–60 Sekunden) einstellbar. Der Button **Turbo-Testlauf starten** übernimmt die gewählten Werte.
+Home Assistant startet das nächste Fenster erst, wenn TSUN das vorige als beendet meldet. Der Button
+**Turbo stoppen** beendet den Lauf jederzeit. Der Test startet auf Anfrage und wird nach einem HA-Neustart
+nicht fortgesetzt. In Automationen setzt `number.set_value` die Zahlenfelder. Anschließend löst `button.press`
+den Testlauf aus.
+
+Die Attribute von **Turbo-Status** zeigen die Zahl der Fenster und Leistungsupdates, die größten gemessenen
+Datenlücken und das Ergebnis. Diese Angaben stehen auch in der Integrationsdiagnose.
+
+> **Nutzung des Turbo-Testlaufs auf eigene Gefahr.** Wiederholte Turbo-Starts nutzen eine undokumentierte
+> TSUN-Schnittstelle. Die Limits und die Auswirkungen längerer Läufe auf den Logger und die TSUN-Cloud sind
+> unbekannt. Für den Einstieg empfiehlt sich ein kurzer Test. Geht der Logger offline oder reagiert die App langsamer,
+> sollte der Test beendet werden.
 
 ### Verhalten bei „offline“
 Der Logger des DCU ist **nachts bzw. bei niedrigem Akkustand offline** (beobachtet bei 20 % SoC). Die Cloud behält dann die

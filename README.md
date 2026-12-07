@@ -69,6 +69,19 @@ the approximately two-minute window. Home Assistant joins an active window when 
 updates when Turbo ends. Each press starts at most one window. The available live fields depend on the plant.
 See the [Turbo WebSocket protocol and test results](docs/API.md#turbo-websocket).
 
+For a longer experiment, set **Turbo test duration** (1–1440 minutes) and optionally **Turbo pause between windows**
+(0–60 seconds), then press **Start Turbo test run**. Settings are applied when the run starts. Home Assistant starts
+the next window only after TSUN reports the previous one has ended. **Stop Turbo** cancels the run at any time.
+The test starts only on request and does not resume after a Home Assistant restart. To automate this, set the number
+entities with `number.set_value` before calling `button.press` on the test-run button.
+
+The **Turbo status** attributes show the number of windows and power updates, the largest measured gaps and the
+result. These metrics are also included in the integration diagnostics.
+
+> **Use the Turbo test run at your own risk.** Repeated Turbo starts use an undocumented TSUN interface.
+> Rate limits and the effects of longer runs on the logger and the TSUN cloud are unknown. Start with a short
+> run and stop if the logger goes offline or the app starts responding slowly.
+
 ### Offline behaviour
 The DCU's logger is **offline at night / when the battery is low** (seen at 20 % SoC). The cloud then keeps the
 last known values and reports `ALL_OFFLINE`. The integration shows those last values; use the **Online** sensor

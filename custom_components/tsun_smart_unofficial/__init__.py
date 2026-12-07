@@ -17,7 +17,7 @@ from .const import CONF_PASSWORD_HASH, DOMAIN
 from .coordinator import TsunCoordinator, store_key
 from .model import enabled_by_default_since_037, expected_device_identifiers
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER]
 
 type TsunConfigEntry = ConfigEntry[TsunCoordinator]
 

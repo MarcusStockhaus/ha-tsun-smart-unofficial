@@ -57,6 +57,7 @@
           "idle": "Inactive",
           "starting": "Starting",
           "active": "Active",
+          "waiting": "Between windows",
           "error": "Interrupted"
         }
       },
@@ -219,7 +220,21 @@
         "name": "Online"
       }
     },
+    "number": {
+      "turbo_duration": {
+        "name": "Turbo test duration"
+      },
+      "turbo_restart_delay": {
+        "name": "Turbo pause between windows"
+      }
+    },
     "button": {
+      "turbo_test": {
+        "name": "Start Turbo test run"
+      },
+      "turbo_stop": {
+        "name": "Stop Turbo"
+      },
       "turbo": {
         "name": "Start Turbo"
       },

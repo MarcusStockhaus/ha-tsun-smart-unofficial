@@ -304,7 +304,7 @@ TURBO_STATE = SensorEntityDescription(
     key="turbo_state",
     translation_key="turbo_state",
     device_class=SensorDeviceClass.ENUM,
-    options=["idle", "starting", "active", "error"],
+    options=["idle", "starting", "active", "waiting", "error"],
 )
 
 
@@ -355,3 +355,7 @@ class TsunTurboState(TsunEntity, SensorEntity):
     @property
     def native_value(self) -> str:
         return self.coordinator.turbo_state(self._station_id)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self.coordinator.turbo_stats(self._station_id)
